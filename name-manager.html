@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Name Manager</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root {
+    --primary: #1B3D2E;
+    --secondary: #F3E8CC;
+    --accent: #B08A3A;
+    --mist: #F6F5F1;
+    --ink: #232622;
+    --danger: #B3261E;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Manrope, sans-serif;
+    background: var(--mist);
+    color: var(--ink);
+  }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; color: var(--primary); }
+  .sub { color: #6b6f6a; font-size: 0.9rem; margin: 0 0 24px; }
+
+  /* --- Setup panel --- */
+  #setup-panel {
+    background: #fff;
+    border-radius: 14px;
+    padding: 24px;
+    box-shadow: 0 8px 30px -12px rgb(0 0 0 / 0.12);
+    margin-bottom: 24px;
+  }
+  #setup-panel h2 { margin-top: 0; font-size: 1.1rem; }
+  #setup-panel p { font-size: 0.85rem; color: #6b6f6a; line-height: 1.5; }
+  label { display: block; font-size: 0.85rem; font-weight: 600; margin: 12px 0 4px; }
+  input[type=text], input[type=url], input[type=password], textarea {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-family: inherit;
+  }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+
+  button {
+    font-family: inherit;
+    cursor: pointer;
+    border: none;
+    border-radius: 999px;
+    font-weight: 600;
+    font-size: 0.85rem;
+  }
+  .btn-primary {
+    background: var(--primary);
+    color: var(--secondary);
+    padding: 10px 20px;
+    margin-top: 14px;
+  }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-secondary {
+    background: #fff;
+    color: var(--primary);
+    border: 1px solid #ddd;
+    padding: 6px 14px;
+  }
+  .btn-danger { background: none; color: var(--danger); padding: 6px 10px; font-weight: 600; }
+  .btn-link { background: none; color: var(--primary); padding: 6px 10px; font-weight: 600; }
+
+  /* --- App --- */
+  #app { display: none; }
+  #app.visible { display: block; }
+
+  .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 8px; }
+  .toolbar .status { font-size: 0.8rem; color: #6b6f6a; }
+
+  #add-form {
+    background: #fff;
+    border-radius: 14px;
+    padding: 18px;
+    box-shadow: 0 8px 30px -12px rgb(0 0 0 / 0.12);
+    margin-bottom: 20px;
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  #add-form input { flex: 1; min-width: 160px; margin: 0; }
+  #add-form button { flex-shrink: 0; }
+
+  #list { display: flex; flex-direction: column; gap: 10px; }
+  .row {
+    background: #fff;
+    border-radius: 12px;
+    padding: 14px 16px;
+    box-shadow: 0 4px 16px -8px rgb(0 0 0 / 0.1);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .row .info { min-width: 0; }
+  .row .name { font-weight: 600; word-break: break-word; }
+  .row .note { font-size: 0.8rem; color: #6b6f6a; margin-top: 2px; word-break: break-word; }
+  .row .actions { display: flex; gap: 4px; flex-shrink: 0; }
+
+  .row.editing { flex-direction: column; align-items: stretch; }
+  .row.editing .edit-fields { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .row.editing .edit-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
+  #empty-state, #loading-state, #error-state {
+    text-align: center;
+    padding: 40px 20px;
+    color: #6b6f6a;
+    background: #fff;
+    border-radius: 14px;
+    font-size: 0.9rem;
+  }
+  #error-state { color: var(--danger); display: none; }
+
+  #toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: var(--primary);
+    color: var(--secondary);
+    padding: 10px 20px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    opacity: 0;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+    pointer-events: none;
+    z-index: 50;
+  }
+  #toast.error { background: var(--danger); color: #fff; }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <h1>Name Manager</h1>
+  <p class="sub">Add, edit, and delete names — everything saves to your database automatically.</p>
+
+  <!-- ============ SETUP PANEL (shown until connected) ============ -->
+  <div id="setup-panel">
+    <h2>Connect your database</h2>
+    <p>
+      Paste in your Supabase project's URL and anon (public) key — found in
+      <strong>Project Settings → API</strong>. Run <code>setup.sql</code> in the SQL Editor first if
+      you haven't already. These are saved only in this browser (localStorage), never sent anywhere else.
+    </p>
+    <label for="supabase-url">Supabase URL</label>
+    <input type="url" id="supabase-url" placeholder="https://xxxxx.supabase.co" />
+
+    <label for="supabase-key">Supabase anon public key</label>
+    <input type="password" id="supabase-key" placeholder="eyJhbGciOi..." />
+
+    <button class="btn-primary" id="connect-btn">Connect</button>
+    <p id="connect-error" style="color:var(--danger); display:none; margin-top:10px;"></p>
+  </div>
+
+  <!-- ============ MAIN APP (shown once connected) ============ -->
+  <div id="app">
+    <div class="toolbar">
+      <span class="status" id="status-text"></span>
+      <button class="btn-link" id="disconnect-btn">Change database</button>
+    </div>
+
+    <form id="add-form">
+      <input type="text" id="new-name" placeholder="Add a name..." required />
+      <input type="text" id="new-note" placeholder="Note (optional)" />
+      <button type="submit" class="btn-primary" id="add-btn">Add</button>
+    </form>
+
+    <div id="loading-state">Loading...</div>
+    <div id="error-state"></div>
+    <div id="empty-state" style="display:none;">No names yet — add your first one above.</div>
+    <div id="list"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const setupPanel = document.getElementById("setup-panel");
+  const app = document.getElementById("app");
+  const urlInput = document.getElementById("supabase-url");
+  const keyInput = document.getElementById("supabase-key");
+  const connectBtn = document.getElementById("connect-btn");
+  const connectError = document.getElementById("connect-error");
+  const disconnectBtn = document.getElementById("disconnect-btn");
+  const statusText = document.getElementById("status-text");
+  const addForm = document.getElementById("add-form");
+  const addBtn = document.getElementById("add-btn");
+  const newNameInput = document.getElementById("new-name");
+  const newNoteInput = document.getElementById("new-note");
+  const listEl = document.getElementById("list");
+  const loadingState = document.getElementById("loading-state");
+  const errorState = document.getElementById("error-state");
+  const emptyState = document.getElementById("empty-state");
+  const toast = document.getElementById("toast");
+
+  let supabase = null;
+  let editingId = null;
+
+  function showToast(message, isError) {
+    toast.textContent = message;
+    toast.className = isError ? "error show" : "show";
+    setTimeout(() => { toast.className = toast.className.replace("show", ""); }, 3000);
+  }
+
+  function escapeHtml(str) {
+    const div = document.createElement("div");
+    div.textContent = str ?? "";
+    return div.innerHTML;
+  }
+
+  // ---------------- Connection ----------------
+  function tryLoadSavedConnection() {
+    const savedUrl = localStorage.getItem("nm_supabase_url");
+    const savedKey = localStorage.getItem("nm_supabase_key");
+    if (savedUrl && savedKey) {
+      connect(savedUrl, savedKey, true);
+    }
+  }
+
+  function connect(url, key, silent) {
+    connectError.style.display = "none";
+    try {
+      supabase = window.supabase.createClient(url, key);
+    } catch (err) {
+      connectError.textContent = "Could not connect — check the URL and key.";
+      connectError.style.display = "block";
+      return;
+    }
+    localStorage.setItem("nm_supabase_url", url);
+    localStorage.setItem("nm_supabase_key", key);
+    setupPanel.style.display = "none";
+    app.classList.add("visible");
+    statusText.textContent = url.replace(/^https?:\/\//, "");
+    loadNames();
+  }
+
+  connectBtn.addEventListener("click", () => {
+    const url = urlInput.value.trim();
+    const key = keyInput.value.trim();
+    if (!url || !key) {
+      connectError.textContent = "Both fields are required.";
+      connectError.style.display = "block";
+      return;
+    }
+    connect(url, key, false);
+  });
+
+  disconnectBtn.addEventListener("click", () => {
+    if (!confirm("Disconnect from this database? Your data isn't affected — you can reconnect anytime.")) return;
+    localStorage.removeItem("nm_supabase_url");
+    localStorage.removeItem("nm_supabase_key");
+    supabase = null;
+    app.classList.remove("visible");
+    setupPanel.style.display = "block";
+    urlInput.value = "";
+    keyInput.value = "";
+  });
+
+  // ---------------- Data ----------------
+  async function loadNames() {
+    loadingState.style.display = "block";
+    errorState.style.display = "none";
+    emptyState.style.display = "none";
+    listEl.innerHTML = "";
+
+    const { data, error } = await supabase.from("names").select("*").order("created_at", { ascending: false });
+
+    loadingState.style.display = "none";
+
+    if (error) {
+      errorState.textContent = "Could not load names: " + error.message +
+        ". Make sure you ran setup.sql in your Supabase project.";
+      errorState.style.display = "block";
+      return;
+    }
+
+    if (!data || data.length === 0) {
+      emptyState.style.display = "block";
+      return;
+    }
+
+    data.forEach(renderRow);
+  }
+
+  function renderRow(item) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.dataset.id = item.id;
+    row.innerHTML =
+      '<div class="info">' +
+        '<div class="name">' + escapeHtml(item.name) + "</div>" +
+        (item.note ? '<div class="note">' + escapeHtml(item.note) + "</div>" : "") +
+      "</div>" +
+      '<div class="actions">' +
+        '<button class="btn-secondary edit-btn">Edit</button>' +
+        '<button class="btn-danger delete-btn">Delete</button>' +
+      "</div>";
+
+    row.querySelector(".edit-btn").addEventListener("click", () => startEdit(row, item));
+    row.querySelector(".delete-btn").addEventListener("click", () => deleteName(item));
+
+    listEl.appendChild(row);
+  }
+
+  function startEdit(row, item) {
+    if (editingId) return; // only one row editable at a time
+    editingId = item.id;
+    row.className = "row editing";
+    row.innerHTML =
+      '<div class="edit-fields">' +
+        '<input type="text" class="edit-name" value="' + escapeHtml(item.name) + '" />' +
+        '<input type="text" class="edit-note" placeholder="Note (optional)" value="' + escapeHtml(item.note || "") + '" />' +
+      "</div>" +
+      '<div class="edit-actions">' +
+        '<button class="btn-secondary cancel-btn">Cancel</button>' +
+        '<button class="btn-primary save-btn">Save</button>' +
+      "</div>";
+
+    const nameField = row.querySelector(".edit-name");
+    nameField.focus();
+
+    row.querySelector(".cancel-btn").addEventListener("click", () => {
+      editingId = null;
+      loadNames();
+    });
+    row.querySelector(".save-btn").addEventListener("click", () => saveEdit(item.id, row));
+  }
+
+  async function saveEdit(id, row) {
+    const name = row.querySelector(".edit-name").value.trim();
+    const note = row.querySelector(".edit-note").value.trim();
+    if (!name) {
+      showToast("Name can't be empty.", true);
+      return;
+    }
+    const saveBtn = row.querySelector(".save-btn");
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving...";
+
+    const { error } = await supabase
+      .from("names")
+      .update({ name: name, note: note || null, updated_at: new Date().toISOString() })
+      .eq("id", id);
+
+    editingId = null;
+    if (error) {
+      showToast("Could not save: " + error.message, true);
+      loadNames();
+      return;
+    }
+    showToast("Saved.");
+    loadNames();
+  }
+
+  async function deleteName(item) {
+    if (!confirm('Delete "' + item.name + '"? This cannot be undone.')) return;
+    const { error } = await supabase.from("names").delete().eq("id", item.id);
+    if (error) {
+      showToast("Could not delete: " + error.message, true);
+      return;
+    }
+    showToast('"' + item.name + '" deleted.');
+    loadNames();
+  }
+
+  addForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = newNameInput.value.trim();
+    const note = newNoteInput.value.trim();
+    if (!name) return;
+
+    addBtn.disabled = true;
+    addBtn.textContent = "Adding...";
+
+    const { error } = await supabase.from("names").insert({ name: name, note: note || null });
+
+    addBtn.disabled = false;
+    addBtn.textContent = "Add";
+
+    if (error) {
+      showToast("Could not add: " + error.message, true);
+      return;
+    }
+
+    newNameInput.value = "";
+    newNoteInput.value = "";
+    showToast('"' + name + '" added.');
+    loadNames();
+  });
+
+  tryLoadSavedConnection();
+})();
+</script>
+
+</body>
+</html>
